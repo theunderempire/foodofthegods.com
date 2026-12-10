@@ -226,7 +226,13 @@ Lines: ${JSON.stringify(uncertain.map((l) => ({ i: l.i, text: l.raw })))}`,
       const response = await requestGemini({
         url,
         apiKey,
-        prompt: `Find items on this grocery list that are the same ingredient and should be combined into one line (e.g. "tomato" and "tomatoes", "all-purpose flour" and "AP flour"). Do NOT combine different products that merely share a word (e.g. "butter" and "peanut butter", "chicken broth" and "chicken breast"). Items with different preparations of the same thing (e.g. "garlic" and "minced garlic") may be combined.
+        prompt: `Find items on this grocery list that are explicitly the same item and should be combined into one line. Be conservative: when in doubt, do NOT combine. Only combine two items if you are certain they refer to the exact same product, differing only by plural/singular form, capitalization, punctuation, or an unambiguous spelling variant (e.g. "tomato" and "tomatoes", "all-purpose flour" and "AP flour").
+
+Do NOT combine:
+- different products that merely share a word (e.g. "butter" and "peanut butter", "chicken broth" and "chicken breast")
+- items where either name is an abbreviation or shorthand that could mean more than one thing (e.g. "tp" is not "toothpaste"; it could be toilet paper)
+- related but distinct items, including different preparations or forms (e.g. "garlic" and "minced garlic", "fresh basil" and "dried basil"), or items from different categories (food vs. household goods)
+- items you are merely guessing are related
 
 Return a JSON array of arrays of item ids. Each inner array lists the ids of items that are the same ingredient (two or more ids). Omit items that have no duplicate. Use only ids from the input.
 
