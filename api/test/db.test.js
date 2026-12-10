@@ -20,6 +20,20 @@ describe("castIds", () => {
     assert.ok(castIds({ _id: { $ne: HEX } })._id.$ne instanceof ObjectId);
   });
 
+  it("casts every operator on _id, not just the first", () => {
+    const out = castIds({ _id: { $in: [HEX], $nin: [HEX], $gt: HEX, $exists: true } });
+    assert.ok(out._id.$in[0] instanceof ObjectId);
+    assert.ok(out._id.$nin[0] instanceof ObjectId);
+    assert.ok(out._id.$gt instanceof ObjectId);
+    assert.equal(out._id.$exists, true);
+  });
+
+  it("casts _id inside $or and $and", () => {
+    const out = castIds({ $or: [{ _id: HEX }, { $and: [{ _id: { $ne: HEX } }] }] });
+    assert.ok(out.$or[0]._id instanceof ObjectId);
+    assert.ok(out.$or[1].$and[0]._id.$ne instanceof ObjectId);
+  });
+
   it("leaves existing ObjectIds and non-_id fields alone", () => {
     const id = new ObjectId(HEX);
     const out = castIds({ _id: id, userId: HEX });

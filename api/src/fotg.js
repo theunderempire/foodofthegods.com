@@ -27,14 +27,25 @@ const db = connectDb({
   name: process.env.DB_NAME,
 });
 
-db.ready()
-  .then(async () => {
-    console.log(new Date().toISOString(), "database connected");
-    await ensureIndexes(db);
-  })
-  .catch((err) =>
-    console.error(new Date().toISOString(), "database connection failed:", err.message),
-  );
+// Keep trying until the database answers, so starting before MongoDB is up (or
+// a restart of it) still ends with the indexes created.
+async function connectWithRetry(delayMs = 5000) {
+  for (;;) {
+    try {
+      await db.ready();
+      console.log(new Date().toISOString(), "database connected");
+      await ensureIndexes(db);
+      return;
+    } catch (err) {
+      console.error(
+        new Date().toISOString(),
+        `database not ready (${err.message}); retrying in ${delayMs / 1000}s`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+}
+connectWithRetry();
 
 console.log(new Date().toISOString(), "starting", process.env.NODE_ENV, process.env.PORT);
 

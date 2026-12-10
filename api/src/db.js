@@ -12,23 +12,33 @@ function toObjectId(value) {
   return typeof value === "string" ? ObjectId.createFromHexString(value) : value;
 }
 
-// Casts `_id` values in a query to ObjectId, recursing the same way monk did.
-// Returns a new object rather than mutating the caller's query.
+// Operators whose operand is a single id, and those whose operand is a list.
+const ID_OPERATORS = ["$eq", "$ne", "$gt", "$gte", "$lt", "$lte"];
+const ID_LIST_OPERATORS = ["$in", "$nin"];
+
+function isPlainObject(value) {
+  return (
+    value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype
+  );
+}
+
+function castIdCondition(value) {
+  if (!isPlainObject(value)) return toObjectId(value);
+  const out = { ...value };
+  for (const op of ID_OPERATORS) if (op in out) out[op] = toObjectId(out[op]);
+  for (const op of ID_LIST_OPERATORS) if (op in out) out[op] = out[op].map(toObjectId);
+  return out;
+}
+
+// Casts `_id` values in a query to ObjectId, including every comparison operator
+// applied to it. Returns a new object rather than mutating the caller's query.
 export function castIds(obj) {
   if (Array.isArray(obj)) return obj.map(castIds);
-  if (obj instanceof ObjectId || obj instanceof Date || obj instanceof RegExp) return obj;
-  if (!obj || typeof obj !== "object") return obj;
+  if (!isPlainObject(obj)) return obj;
 
   const out = {};
   for (const [key, value] of Object.entries(obj)) {
-    if (key === "_id" && value) {
-      if (value.$in) out._id = { ...value, $in: value.$in.map(toObjectId) };
-      else if (value.$nin) out._id = { ...value, $nin: value.$nin.map(toObjectId) };
-      else if (value.$ne) out._id = { ...value, $ne: toObjectId(value.$ne) };
-      else out._id = toObjectId(value);
-    } else {
-      out[key] = castIds(value);
-    }
+    out[key] = key === "_id" && value ? castIdCondition(value) : castIds(value);
   }
   return out;
 }
@@ -73,12 +83,11 @@ class Collection {
 
 export function connectDb({ username, password, host, name, port = 27017 }) {
   const uri = `mongodb://${encodeURIComponent(username)}:${encodeURIComponent(password)}@${host}:${port}/${name}?authSource=admin`;
-  const client = new MongoClient(uri);
+  // Fail server selection quickly so an unreachable database surfaces as an
+  // error within seconds (and /health answers 503) rather than hanging for the
+  // driver's 30s default.
+  const client = new MongoClient(uri, { serverSelectionTimeoutMS: 5000 });
   const collections = new Map();
-  const connected = client.connect();
-  // The caller awaits `ready()`; this just stops a failed connection from also
-  // surfacing as an unhandled rejection.
-  connected.catch(() => {});
 
   return {
     get(collectionName) {
@@ -87,9 +96,11 @@ export function connectDb({ username, password, host, name, port = 27017 }) {
       }
       return collections.get(collectionName);
     },
-    // Resolves once connected, rejects if the connection failed.
+    // Resolves once the database answers a ping. connect() is idempotent and
+    // re-attempts after a failure, so a database that was down at boot becomes
+    // ready on a later call instead of staying rejected.
     async ready() {
-      await connected;
+      await client.connect();
       await client.db(name).command({ ping: 1 });
     },
     close() {
