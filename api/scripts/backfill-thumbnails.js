@@ -11,7 +11,7 @@
 import path from "path";
 import { fileURLToPath } from "url";
 import dotenv from "dotenv";
-import monk from "monk";
+import { connectDb } from "../src/db.js";
 import { generateThumbnail } from "../src/services/thumbnail.service.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -21,13 +21,16 @@ const { DB_USERNAME, DB_PASSWORD, DB_HOST_NAME, DB_NAME, VITE_API_BASE_URL } = p
 const force = process.argv.includes("--force");
 
 async function main() {
-  const db = monk(
-    `${encodeURIComponent(DB_USERNAME)}:${encodeURIComponent(DB_PASSWORD)}@${DB_HOST_NAME}:27017/${DB_NAME}?authSource=admin`,
-  );
+  const db = connectDb({
+    username: DB_USERNAME,
+    password: DB_PASSWORD,
+    host: DB_HOST_NAME,
+    name: DB_NAME,
+  });
   const recipes = db.get("recipelist");
 
   try {
-    await db.executeWhenOpened();
+    await db.ready();
     console.log("Connected to database.");
 
     const query = force
