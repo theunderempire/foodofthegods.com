@@ -12,8 +12,8 @@ import {
 
 var requestService = new RequestService();
 
-// monk forwards the options object to the driver verbatim, and the driver reads
-// only `projection` (or the deprecated `fields`). A bare `{name: 1}` is silently
+// The collection adapter forwards the options object to the driver verbatim, and the driver reads
+// only `projection` (the old `fields` option is ignored). A bare `{name: 1}` is silently
 // ignored, returning whole documents — including password hashes and API keys
 // when querying the users collection. Always wrap field lists in this.
 function projection(fields) {
