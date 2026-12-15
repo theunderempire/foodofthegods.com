@@ -1,5 +1,6 @@
-import { describe, expect, test } from "vitest";
-import { getTokenExpiry, getUserIdFromToken } from "./auth";
+import { describe, expect, test, vi } from "vitest";
+import { client } from "./client";
+import { getTokenExpiry, getUserIdFromToken, revokeSessions } from "./auth";
 
 function makeToken(payload: object): string {
   const base64url = btoa(JSON.stringify(payload))
@@ -51,5 +52,18 @@ describe("getTokenExpiry", () => {
 
   test("returns null for a malformed exp claim rather than a bogus date", () => {
     expect(getTokenExpiry(makeToken({ username: "someone", exp: "tomorrow" }))).toBeNull();
+  });
+});
+
+describe("revokeSessions", () => {
+  // Logout clears the auth cookie right after firing this request, and the
+  // client's interceptor reads that cookie asynchronously, so the token must
+  // travel as an explicit header rather than rely on the cookie.
+  test("sends the given token explicitly", async () => {
+    const del = vi.spyOn(client, "delete").mockResolvedValue({ data: { success: true } });
+    await revokeSessions("tok");
+    expect(del).toHaveBeenCalledWith("/token/sessions", {
+      headers: { "X-Access-Token": "tok" },
+    });
   });
 });

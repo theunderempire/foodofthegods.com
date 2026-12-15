@@ -81,7 +81,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // server to revoke it (best effort — the local session is cleared regardless).
   const logout = useCallback(() => {
     const current = tokenRef.current;
-    if (current && isRememberedToken(current)) void revokeSessions().catch(() => {});
+    if (current && isRememberedToken(current)) void revokeSessions(current).catch(() => {});
     clearSession();
   }, [clearSession]);
 

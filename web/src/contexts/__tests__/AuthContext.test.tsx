@@ -237,7 +237,9 @@ describe("AuthProvider", () => {
         auth.logout();
       });
 
+      // The cookie is cleared right after, so the token must be handed over.
       expect(authApi.revokeSessions).toHaveBeenCalledTimes(1);
+      expect(authApi.revokeSessions).toHaveBeenCalledWith("token-1");
       expect(cookies.remove).toHaveBeenCalledWith(COOKIE_NAME);
     });
 

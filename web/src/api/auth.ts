@@ -39,8 +39,11 @@ export function isRememberedToken(token: string): boolean {
 }
 
 // Revokes all remembered sessions for the token's user. Called on explicit logout.
-export async function revokeSessions(): Promise<void> {
-  await client.delete("/token/sessions");
+// The token is passed explicitly because logout clears the auth cookie right
+// after calling this, and the request interceptor reads that cookie
+// asynchronously, so it would send the request unauthenticated.
+export async function revokeSessions(token: string): Promise<void> {
+  await client.delete("/token/sessions", { headers: { "X-Access-Token": token } });
 }
 
 export async function login(

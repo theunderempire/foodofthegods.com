@@ -236,7 +236,10 @@ async function tokenCheck(req, res, next) {
       if (decoded.remember === true) {
         // Long-lived tokens must still match the user's current sessionVersion.
         try {
-          const user = await getCollection(req.db).findOne({ username: decoded.username });
+          const user = await getCollection(req.db).findOne(
+            { username: decoded.username },
+            { projection: { sessionVersion: 1 } },
+          );
           if (!user || (user.sessionVersion ?? 0) !== decoded.sv) {
             return res.json({ success: false, message: "Failed to authenticate token." });
           }
