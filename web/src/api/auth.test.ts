@@ -1,5 +1,6 @@
+import Cookies from "js-cookie";
 import { describe, expect, test, vi } from "vitest";
-import { client } from "./client";
+import { client, COOKIE_NAME } from "./client";
 import { getTokenExpiry, getUserIdFromToken, revokeSessions } from "./auth";
 
 function makeToken(payload: object): string {
@@ -65,5 +66,24 @@ describe("revokeSessions", () => {
     expect(del).toHaveBeenCalledWith("/token/sessions", {
       headers: { "X-Access-Token": "tok" },
     });
+    del.mockRestore();
+  });
+
+  // Through the real request interceptor, with the cookie already gone (as it is
+  // after logout), the request must still carry the token.
+  test("the token reaches the wire even after the auth cookie is cleared", async () => {
+    Cookies.remove(COOKIE_NAME);
+    let sent: unknown;
+    const adapter = client.defaults.adapter;
+    client.defaults.adapter = async (config) => {
+      sent = config.headers.get("X-Access-Token");
+      return { data: { success: true }, status: 200, statusText: "OK", headers: {}, config };
+    };
+    try {
+      await revokeSessions("tok");
+    } finally {
+      client.defaults.adapter = adapter;
+    }
+    expect(sent).toBe("tok");
   });
 });

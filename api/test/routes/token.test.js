@@ -621,6 +621,24 @@ describe("tokenCheck with JWT", () => {
       assert.ok(nextCalled);
     });
 
+    test("looks the user up by username and fetches only sessionVersion", async () => {
+      let args;
+      const req = makeAnonReq({
+        body: { token: remembered(0) },
+        collections: {
+          users: makeCollection({
+            findOne: (...a) => {
+              args = a;
+              return Promise.resolve({ username: "u" });
+            },
+          }),
+        },
+      });
+      const { nextCalled } = await runTokenCheck(req);
+      assert.ok(nextCalled);
+      assert.deepEqual(args, [{ username: "u" }, { projection: { sessionVersion: 1 } }]);
+    });
+
     test("a missing sessionVersion counts as 0", async () => {
       const req = reqWithUser(remembered(0), { username: "u" });
       const { nextCalled } = await runTokenCheck(req);
