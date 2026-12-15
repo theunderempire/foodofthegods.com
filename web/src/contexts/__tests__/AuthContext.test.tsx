@@ -136,7 +136,7 @@ describe("AuthProvider", () => {
       await renderAuth();
       await doLogin();
 
-      expect(authApi.login).toHaveBeenCalledWith("alice", "hunter2");
+      expect(authApi.login).toHaveBeenCalledWith("alice", "hunter2", false);
       expect(cookies.set).toHaveBeenCalledWith(COOKIE_NAME, "token-1", expect.anything());
       expect(state()).toEqual({ authenticated: "true", username: "alice", token: "token-1" });
     });
@@ -174,7 +174,6 @@ describe("AuthProvider", () => {
 
       expect(authApi.refresh).toHaveBeenCalledTimes(1);
       expect(authApi.login).toHaveBeenCalledTimes(1);
-      expect(authApi.login).not.toHaveBeenCalledWith("alice", "hunter2", expect.anything());
       expect(state()).toEqual({ authenticated: "true", username: "alice", token: "token-2" });
     });
   });

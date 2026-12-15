@@ -45,8 +45,20 @@ describe("Login", () => {
     await userEvent.type(screen.getByLabelText("Password"), "testpassword");
     await userEvent.click(screen.getByRole("button", { name: "Sign In" }));
 
-    expect(mockLogin).toHaveBeenCalledWith("testuser", "testpassword");
+    expect(mockLogin).toHaveBeenCalledWith("testuser", "testpassword", false);
     expect(mockNavigate).toHaveBeenCalledWith("/recipes", { replace: true });
+  });
+
+  test("passes remember=true when the checkbox is ticked", async () => {
+    mockLogin.mockResolvedValue(undefined);
+    renderLogin();
+
+    await userEvent.type(screen.getByLabelText("Username"), "testuser");
+    await userEvent.type(screen.getByLabelText("Password"), "testpassword");
+    await userEvent.click(screen.getByLabelText("Remember me"));
+    await userEvent.click(screen.getByRole("button", { name: "Sign In" }));
+
+    expect(mockLogin).toHaveBeenCalledWith("testuser", "testpassword", true);
   });
 
   test("resumes the stored deeplink after a successful login", async () => {

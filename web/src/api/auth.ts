@@ -30,11 +30,16 @@ export async function refresh(): Promise<string> {
   return token;
 }
 
-export async function login(rawUsername: string, rawPassword: string): Promise<string> {
+export async function login(
+  rawUsername: string,
+  rawPassword: string,
+  remember = false,
+): Promise<string> {
   const { token } = await unwrap<{ message: string; token: string }>(
     client.post("/token", {
       username: await sha256(rawUsername),
       password: rawPassword,
+      remember,
     }),
   );
   return token;

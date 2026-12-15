@@ -49,7 +49,7 @@ interface AuthContextValue {
   username: string | null;
   token: string | null;
   isAuthenticated: boolean;
-  login: (username: string, password: string) => Promise<void>;
+  login: (username: string, password: string, remember?: boolean) => Promise<void>;
   logout: () => void;
 }
 
@@ -97,8 +97,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [applyToken, logout]);
 
   const login = useCallback(
-    async (rawUsername: string, rawPassword: string) => {
-      const newToken = await apiLogin(rawUsername, rawPassword);
+    async (rawUsername: string, rawPassword: string, remember = false) => {
+      const newToken = await apiLogin(rawUsername, rawPassword, remember);
       lastRefreshRef.current = Date.now();
       applyToken(newToken);
     },

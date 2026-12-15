@@ -12,6 +12,7 @@ import {
   handleRevokeApiKey,
   tokenCheck,
   SESSION_MAX_MS,
+  REMEMBER_SESSION_MAX_MS,
 } from "../../src/routes/token.js";
 import { makeRes, makeReq, makeCollection } from "../helpers/mocks.js";
 
@@ -201,6 +202,37 @@ describe("handleLogin", () => {
   });
 });
 
+describe("handleLogin remember me", () => {
+  async function loginWith(remember) {
+    const hash = await bcrypt.hash("pw", 10);
+    const res = makeRes();
+    const req = makeReq({
+      body: { username: "user-hash", password: "pw", remember },
+      collections: {
+        users: makeCollection({
+          findOne: () => Promise.resolve({ username: "user-hash", password: hash }),
+        }),
+      },
+    });
+    await handleLogin(req, res, () => {});
+    return jwt.verify(res._body.data.token, TEST_JWT_SECRET);
+  }
+
+  test("remember=true issues a 7-day token flagged remember", async () => {
+    const claims = await loginWith(true);
+    assert.equal(claims.exp - claims.iat, 7 * 24 * 60 * 60);
+    assert.equal(claims.remember, true);
+  });
+
+  test("anything other than boolean true is a normal session", async () => {
+    for (const value of [false, undefined, "true", 1]) {
+      const claims = await loginWith(value);
+      assert.equal(claims.exp - claims.iat, 60 * 60);
+      assert.equal(claims.remember, undefined);
+    }
+  });
+});
+
 describe("handleRefresh", () => {
   // handleRefresh runs behind tokenCheck (see the router wiring and the
   // "tokenCheck with JWT" suite), so these tests seed req.decoded with the
@@ -276,6 +308,33 @@ describe("handleRefresh", () => {
 
     assert.equal(res._status, 403);
     assert.equal(res._body.success, false);
+  });
+
+  test("a remembered session keeps its flag and long cap across refresh", async () => {
+    const sessionStart = Date.now() - SESSION_MAX_MS - 1000; // past the normal cap
+    const res = makeRes();
+    const req = makeReq({});
+    req.decoded = { ...decodedClaims({ sessionStart }), remember: true };
+
+    handleRefresh(req, res);
+
+    assert.equal(res._body.success, true);
+    const claims = jwt.verify(res._body.data.token, TEST_JWT_SECRET);
+    assert.equal(claims.remember, true);
+    assert.equal(claims.exp - claims.iat, 7 * 24 * 60 * 60);
+  });
+
+  test("a remembered session is still refused past its own cap", async () => {
+    const res = makeRes();
+    const req = makeReq({});
+    req.decoded = {
+      ...decodedClaims({ sessionStart: Date.now() - REMEMBER_SESSION_MAX_MS - 1000 }),
+      remember: true,
+    };
+
+    handleRefresh(req, res);
+
+    assert.equal(res._status, 403);
   });
 
   test("an API-key caller (no iat, no sessionStart) starts a session now", async () => {

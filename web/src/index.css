@@ -361,6 +361,18 @@ textarea.input {
   margin-top: 0.5rem;
 }
 
+.form-check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--text-faint);
+}
+
+.form-check input {
+  accent-color: var(--accent);
+}
+
 .link-subtle {
   color: var(--accent);
   text-decoration: none;

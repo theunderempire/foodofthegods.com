@@ -11,6 +11,7 @@ export function Login() {
   const successMessage = (location.state as { message?: string } | null)?.message ?? "";
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [remember, setRemember] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -19,7 +20,7 @@ export function Login() {
     setError("");
     setLoading(true);
     try {
-      await login(username, password);
+      await login(username, password, remember);
       navigate(consumeReturnTo(), { replace: true });
     } catch {
       setError("Invalid username or password.");
@@ -66,6 +67,15 @@ export function Login() {
               autoComplete="current-password"
               placeholder="Enter your password"
             />
+          </div>
+          <div className="form-check">
+            <input
+              id="remember"
+              type="checkbox"
+              checked={remember}
+              onChange={(e) => setRemember(e.target.checked)}
+            />
+            <label htmlFor="remember">Remember me</label>
           </div>
           <button type="submit" className="btn btn-primary btn-full" disabled={loading}>
             {loading ? "Signing in..." : "Sign In"}
