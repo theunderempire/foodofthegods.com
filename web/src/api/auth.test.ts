@@ -1,5 +1,7 @@
-import { describe, expect, test } from "vitest";
-import { getTokenExpiry, getUserIdFromToken } from "./auth";
+import Cookies from "js-cookie";
+import { describe, expect, test, vi } from "vitest";
+import { client, COOKIE_NAME } from "./client";
+import { getTokenExpiry, getUserIdFromToken, revokeSessions } from "./auth";
 
 function makeToken(payload: object): string {
   const base64url = btoa(JSON.stringify(payload))
@@ -51,5 +53,37 @@ describe("getTokenExpiry", () => {
 
   test("returns null for a malformed exp claim rather than a bogus date", () => {
     expect(getTokenExpiry(makeToken({ username: "someone", exp: "tomorrow" }))).toBeNull();
+  });
+});
+
+describe("revokeSessions", () => {
+  // Logout clears the auth cookie right after firing this request, and the
+  // client's interceptor reads that cookie asynchronously, so the token must
+  // travel as an explicit header rather than rely on the cookie.
+  test("sends the given token explicitly", async () => {
+    const del = vi.spyOn(client, "delete").mockResolvedValue({ data: { success: true } });
+    await revokeSessions("tok");
+    expect(del).toHaveBeenCalledWith("/token/sessions", {
+      headers: { "X-Access-Token": "tok" },
+    });
+    del.mockRestore();
+  });
+
+  // Through the real request interceptor, with the cookie already gone (as it is
+  // after logout), the request must still carry the token.
+  test("the token reaches the wire even after the auth cookie is cleared", async () => {
+    Cookies.remove(COOKIE_NAME);
+    let sent: unknown;
+    const adapter = client.defaults.adapter;
+    client.defaults.adapter = async (config) => {
+      sent = config.headers.get("X-Access-Token");
+      return { data: { success: true }, status: 200, statusText: "OK", headers: {}, config };
+    };
+    try {
+      await revokeSessions("tok");
+    } finally {
+      client.defaults.adapter = adapter;
+    }
+    expect(sent).toBe("tok");
   });
 });

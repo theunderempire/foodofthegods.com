@@ -10,8 +10,10 @@ import {
   handleRefresh,
   handleGenerateApiKey,
   handleRevokeApiKey,
+  handleRevokeSessions,
   tokenCheck,
   SESSION_MAX_MS,
+  REMEMBER_SESSION_MAX_MS,
 } from "../../src/routes/token.js";
 import { makeRes, makeReq, makeCollection } from "../helpers/mocks.js";
 
@@ -201,6 +203,94 @@ describe("handleLogin", () => {
   });
 });
 
+describe("handleLogin remember me", () => {
+  async function loginWith(remember) {
+    const hash = await bcrypt.hash("pw", 10);
+    const res = makeRes();
+    const req = makeReq({
+      body: { username: "user-hash", password: "pw", remember },
+      collections: {
+        users: makeCollection({
+          findOne: () => Promise.resolve({ username: "user-hash", password: hash }),
+        }),
+      },
+    });
+    await handleLogin(req, res, () => {});
+    return jwt.verify(res._body.data.token, TEST_JWT_SECRET);
+  }
+
+  test("remember=true issues a 7-day token flagged remember", async () => {
+    const claims = await loginWith(true);
+    assert.equal(claims.exp - claims.iat, 7 * 24 * 60 * 60);
+    assert.equal(claims.remember, true);
+    assert.equal(claims.sv, 0);
+  });
+
+  test("the response reports which kind of session was issued", async () => {
+    const hash = await bcrypt.hash("pw", 10);
+    for (const [input, expected] of [
+      [true, true],
+      ["true", false],
+    ]) {
+      const res = makeRes();
+      const req = makeReq({
+        body: { username: "u", password: "pw", remember: input },
+        collections: {
+          users: makeCollection({
+            findOne: () => Promise.resolve({ username: "u", password: hash }),
+          }),
+        },
+      });
+      await handleLogin(req, res, () => {});
+      assert.equal(res._body.data.remember, expected);
+    }
+  });
+
+  test("a remembered token embeds the user's current sessionVersion", async () => {
+    const hash = await bcrypt.hash("pw", 10);
+    const res = makeRes();
+    const req = makeReq({
+      body: { username: "u", password: "pw", remember: true },
+      collections: {
+        users: makeCollection({
+          findOne: () => Promise.resolve({ username: "u", password: hash, sessionVersion: 3 }),
+        }),
+      },
+    });
+    await handleLogin(req, res, () => {});
+    assert.equal(jwt.verify(res._body.data.token, TEST_JWT_SECRET).sv, 3);
+  });
+
+  test("anything other than boolean true is a normal session", async () => {
+    for (const value of [false, undefined, "true", 1]) {
+      const claims = await loginWith(value);
+      assert.equal(claims.exp - claims.iat, 60 * 60);
+      assert.equal(claims.remember, undefined);
+    }
+  });
+});
+
+describe("handleRevokeSessions", () => {
+  test("bumps the authenticated user's sessionVersion", async () => {
+    let call;
+    const res = makeRes();
+    const req = makeReq({
+      username: "u",
+      collections: {
+        users: makeCollection({
+          update: (q, u) => {
+            call = [q, u];
+            return Promise.resolve();
+          },
+        }),
+      },
+    });
+    await handleRevokeSessions(req, res, () => {});
+    assert.deepEqual(call, [{ username: "u" }, { $inc: { sessionVersion: 1 } }]);
+    assert.equal(res._body.success, true);
+  });
+});
+
 describe("handleRefresh", () => {
   // handleRefresh runs behind tokenCheck (see the router wiring and the
   // "tokenCheck with JWT" suite), so these tests seed req.decoded with the
@@ -276,6 +366,44 @@ describe("handleRefresh", () => {
 
     assert.equal(res._status, 403);
     assert.equal(res._body.success, false);
+  });
+
+  test("a remembered session keeps its flag and long cap across refresh", async () => {
+    const sessionStart = Date.now() - SESSION_MAX_MS - 1000; // past the normal cap
+    const res = makeRes();
+    const req = makeReq({});
+    req.decoded = { ...decodedClaims({ sessionStart }), remember: true };
+
+    handleRefresh(req, res);
+
+    assert.equal(res._body.success, true);
+    const claims = jwt.verify(res._body.data.token, TEST_JWT_SECRET);
+    assert.equal(claims.remember, true);
+    assert.equal(claims.exp - claims.iat, 7 * 24 * 60 * 60);
+  });
+
+  test("refresh carries the session version forward", async () => {
+    const res = makeRes();
+    const req = makeReq({});
+    req.decoded = { ...decodedClaims({ sessionStart: Date.now() }), remember: true, sv: 4 };
+
+    handleRefresh(req, res);
+
+    assert.equal(jwt.verify(res._body.data.token, TEST_JWT_SECRET).sv, 4);
+    assert.equal(res._body.data.remember, true);
+  });
+
+  test("a remembered session is still refused past its own cap", async () => {
+    const res = makeRes();
+    const req = makeReq({});
+    req.decoded = {
+      ...decodedClaims({ sessionStart: Date.now() - REMEMBER_SESSION_MAX_MS - 1000 }),
+      remember: true,
+    };
+
+    handleRefresh(req, res);
+
+    assert.equal(res._status, 403);
   });
 
   test("an API-key caller (no iat, no sessionStart) starts a session now", async () => {
@@ -477,6 +605,74 @@ describe("tokenCheck with JWT", () => {
     assert.ok(nextCalled, "should call next() on a valid token");
     assert.equal(req.decoded.username, "jwt-user");
     assert.equal(res._body, null, "should not write a response when authentication succeeds");
+  });
+
+  describe("remembered tokens", () => {
+    const remembered = (sv) => signWith({ username: "u", remember: true, sv });
+    const reqWithUser = (token, user) =>
+      makeAnonReq({
+        body: { token },
+        collections: { users: makeCollection({ findOne: () => Promise.resolve(user) }) },
+      });
+
+    test("accepted while the sessionVersion matches", async () => {
+      const req = reqWithUser(remembered(2), { username: "u", sessionVersion: 2 });
+      const { nextCalled } = await runTokenCheck(req);
+      assert.ok(nextCalled);
+    });
+
+    test("looks the user up by username and fetches only sessionVersion", async () => {
+      let args;
+      const req = makeAnonReq({
+        body: { token: remembered(0) },
+        collections: {
+          users: makeCollection({
+            findOne: (...a) => {
+              args = a;
+              return Promise.resolve({ username: "u" });
+            },
+          }),
+        },
+      });
+      const { nextCalled } = await runTokenCheck(req);
+      assert.ok(nextCalled);
+      assert.deepEqual(args, [{ username: "u" }, { projection: { sessionVersion: 1 } }]);
+    });
+
+    test("a missing sessionVersion counts as 0", async () => {
+      const req = reqWithUser(remembered(0), { username: "u" });
+      const { nextCalled } = await runTokenCheck(req);
+      assert.ok(nextCalled);
+    });
+
+    test("rejected once the user's sessionVersion has moved on", async () => {
+      const req = reqWithUser(remembered(2), { username: "u", sessionVersion: 3 });
+      const { res, nextCalled } = await runTokenCheck(req);
+      assert.equal(nextCalled, false);
+      assert.equal(res._body.success, false);
+    });
+
+    test("rejected when the user no longer exists", async () => {
+      const req = reqWithUser(remembered(0), null);
+      const { res, nextCalled } = await runTokenCheck(req);
+      assert.equal(nextCalled, false);
+      assert.equal(res._body.success, false);
+    });
+
+    test("normal tokens do not hit the database", async () => {
+      const req = makeAnonReq({
+        body: { token: signWith({ username: "u" }) },
+        collections: {
+          users: makeCollection({
+            findOne: () => {
+              throw new Error("should not be called");
+            },
+          }),
+        },
+      });
+      const { nextCalled } = await runTokenCheck(req);
+      assert.ok(nextCalled);
+    });
   });
 
   test("accepts a valid token from req.query.token", async () => {
