@@ -13,10 +13,12 @@ const cookies = vi.hoisted(() => ({
   remove: vi.fn(),
 }));
 const authApi = vi.hoisted(() => ({
-  login: vi.fn<(u: string, p: string) => Promise<string>>(),
+  login: vi.fn<(u: string, p: string, r?: boolean) => Promise<string>>(),
   refresh: vi.fn<() => Promise<string>>(),
   getUserIdFromToken: vi.fn<(t: string) => string>(),
   getTokenExpiry: vi.fn<(t: string) => Date | null>(),
+  isRememberedToken: vi.fn<(t: string) => boolean>(),
+  revokeSessions: vi.fn<() => Promise<void>>(),
 }));
 
 vi.mock("js-cookie", () => ({ default: cookies }));
@@ -112,6 +114,8 @@ describe("AuthProvider", () => {
     authApi.login.mockReset().mockResolvedValue("token-1");
     authApi.refresh.mockReset().mockResolvedValue("token-2");
     authApi.getUserIdFromToken.mockReset().mockImplementation(() => "alice");
+    authApi.isRememberedToken.mockReset().mockReturnValue(false);
+    authApi.revokeSessions.mockReset().mockResolvedValue(undefined);
     // Tokens in these tests behave like the API's: they expire one TTL after
     // they were minted (i.e. after the moment the mock resolves them).
     authApi.getTokenExpiry
@@ -173,7 +177,8 @@ describe("AuthProvider", () => {
       await activity();
 
       expect(authApi.refresh).toHaveBeenCalledTimes(1);
-      expect(authApi.login).toHaveBeenCalledTimes(1);
+      // The only login call is the explicit one; refresh never replays credentials.
+      expect(authApi.login.mock.calls).toEqual([["alice", "hunter2", false]]);
       expect(state()).toEqual({ authenticated: "true", username: "alice", token: "token-2" });
     });
   });
@@ -221,6 +226,43 @@ describe("AuthProvider", () => {
 
       expect(cookies.remove).toHaveBeenCalledWith(COOKIE_NAME);
       expect(state()).toEqual({ authenticated: "false", username: "-", token: "-" });
+    });
+
+    test("revokes server-side when logging out of a remembered session", async () => {
+      authApi.isRememberedToken.mockReturnValue(true);
+      await renderAuth();
+      await doLogin();
+
+      act(() => {
+        auth.logout();
+      });
+
+      expect(authApi.revokeSessions).toHaveBeenCalledTimes(1);
+      expect(cookies.remove).toHaveBeenCalledWith(COOKIE_NAME);
+    });
+
+    test("does not call the API when logging out of a normal session", async () => {
+      await renderAuth();
+      await doLogin();
+
+      act(() => {
+        auth.logout();
+      });
+
+      expect(authApi.revokeSessions).not.toHaveBeenCalled();
+    });
+
+    test("still clears the local session when revocation fails", async () => {
+      authApi.isRememberedToken.mockReturnValue(true);
+      authApi.revokeSessions.mockRejectedValue(new Error("offline"));
+      await renderAuth();
+      await doLogin();
+
+      act(() => {
+        auth.logout();
+      });
+
+      expect(state().authenticated).toBe("false");
     });
 
     test("cancels the expiry timer so no further logout fires", async () => {

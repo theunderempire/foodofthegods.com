@@ -30,6 +30,19 @@ export async function refresh(): Promise<string> {
   return token;
 }
 
+export function isRememberedToken(token: string): boolean {
+  try {
+    return decodeTokenPayload(token).remember === true;
+  } catch {
+    return false;
+  }
+}
+
+// Revokes all remembered sessions for the token's user. Called on explicit logout.
+export async function revokeSessions(): Promise<void> {
+  await client.delete("/token/sessions");
+}
+
 export async function login(
   rawUsername: string,
   rawPassword: string,

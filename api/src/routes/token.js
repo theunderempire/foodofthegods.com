@@ -16,11 +16,17 @@ export const SESSION_MAX_MS = 12 * 60 * 60 * 1000;
 // "Remember me" sessions trade the short inactivity window for a longer one:
 // a week idle, a month absolute. The flag rides in the token as `remember` and
 // is carried forward by refresh, so it cannot be added to an existing session.
+// Because they live so long, remembered tokens are also revocable: each carries
+// the user's `sessionVersion` (`sv`) at issue time, tokenCheck rejects a token
+// whose version no longer matches, and logging out of a remembered session bumps
+// the user's version — invalidating every remembered token for that user.
 export const REMEMBER_TOKEN_TTL = "7d";
 export const REMEMBER_SESSION_MAX_MS = 30 * 24 * 60 * 60 * 1000;
 
-function signToken(username, sessionStart, remember = false) {
-  const claims = remember ? { username, sessionStart, remember: true } : { username, sessionStart };
+function signToken(username, sessionStart, remember = false, sessionVersion = 0) {
+  const claims = remember
+    ? { username, sessionStart, remember: true, sv: sessionVersion }
+    : { username, sessionStart };
   return jwt.sign(claims, secret.superSecret, {
     expiresIn: remember ? REMEMBER_TOKEN_TTL : TOKEN_TTL,
     algorithm: "HS256",
@@ -106,7 +112,8 @@ export async function handleLogin(req, res, next) {
       success: true,
       data: {
         message: "authenticated",
-        token: signToken(user.username, Date.now(), remember === true),
+        token: signToken(user.username, Date.now(), remember === true, user.sessionVersion ?? 0),
+        remember: remember === true,
       },
     });
   } catch (err) {
@@ -130,8 +137,26 @@ export function handleRefresh(req, res) {
   }
   res.json({
     success: true,
-    data: { message: "refreshed", token: signToken(username, start, remember) },
+    data: {
+      message: "refreshed",
+      token: signToken(username, start, remember, req.decoded.sv ?? 0),
+      remember,
+    },
   });
+}
+
+// Revokes every remembered session for the authenticated user by bumping their
+// sessionVersion. Normal (1h) sessions are unaffected; they expire on their own.
+export async function handleRevokeSessions(req, res, next) {
+  try {
+    await getCollection(req.db).update(
+      { username: req.decoded.username },
+      { $inc: { sessionVersion: 1 } },
+    );
+    res.json({ success: true, data: { message: "revoked" } });
+  } catch (err) {
+    next(err);
+  }
 }
 
 // Hashes an API key the same way it is stored, so raw keys never touch the DB
@@ -170,6 +195,7 @@ export async function handleRevokeApiKey(req, res, next) {
 
 router.post("/", handleLogin);
 router.post("/refresh", tokenCheck, handleRefresh);
+router.delete("/sessions", tokenCheck, handleRevokeSessions);
 router.get("/:username", tokenCheck, handleGetUser);
 router.post("/apikey", tokenCheck, handleGenerateApiKey);
 router.delete("/apikey", tokenCheck, handleRevokeApiKey);
@@ -200,16 +226,27 @@ async function tokenCheck(req, res, next) {
   var token = req.body.token || req.query.token || req.headers["x-access-token"];
 
   if (token) {
-    jwt.verify(token, secret.superSecret, { algorithms: ["HS256"] }, function (err, decoded) {
+    jwt.verify(token, secret.superSecret, { algorithms: ["HS256"] }, async function (err, decoded) {
       if (err) {
         return res.json({
           success: false,
           message: "Failed to authenticate token.",
         });
-      } else {
-        req.decoded = decoded;
-        next();
       }
+      if (decoded.remember === true) {
+        // Long-lived tokens must still match the user's current sessionVersion.
+        try {
+          const user = await getCollection(req.db).findOne({ username: decoded.username });
+          if (!user || (user.sessionVersion ?? 0) !== decoded.sv) {
+            return res.json({ success: false, message: "Failed to authenticate token." });
+          }
+        } catch (dbErr) {
+          console.error(`[auth] session version check failed: ${dbErr}`);
+          return res.status(500).send({ success: false, message: "Failed to authenticate token." });
+        }
+      }
+      req.decoded = decoded;
+      next();
     });
   } else {
     return res.status(403).send({

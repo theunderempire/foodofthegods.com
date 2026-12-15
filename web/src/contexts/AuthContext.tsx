@@ -3,8 +3,10 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import {
   getTokenExpiry,
   getUserIdFromToken,
+  isRememberedToken,
   login as apiLogin,
   refresh as apiRefresh,
+  revokeSessions,
 } from "../api/auth";
 import { COOKIE_NAME } from "../api/client";
 
@@ -63,7 +65,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const lastRefreshRef = useRef(0);
   const expiryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const logout = useCallback(() => {
+  // Local teardown only: used for expiry and failed refresh, where the token is
+  // already dead or the server has already refused it.
+  const clearSession = useCallback(() => {
     Cookies.remove(COOKIE_NAME);
     tokenRef.current = null;
     setToken(null);
@@ -72,6 +76,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       expiryTimerRef.current = null;
     }
   }, []);
+
+  // Explicit logout. A remembered token outlives the browser cookie, so ask the
+  // server to revoke it (best effort — the local session is cleared regardless).
+  const logout = useCallback(() => {
+    const current = tokenRef.current;
+    if (current && isRememberedToken(current)) void revokeSessions().catch(() => {});
+    clearSession();
+  }, [clearSession]);
 
   // Installs a token and schedules a logout for the moment it expires. An
   // active user refreshes long before then; the timer only fires when idle.
@@ -82,9 +94,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       tokenRef.current = newToken;
       setToken(newToken);
       if (expiryTimerRef.current) clearTimeout(expiryTimerRef.current);
-      expiryTimerRef.current = expiry ? setTimeout(logout, expiry.getTime() - Date.now()) : null;
+      expiryTimerRef.current = expiry
+        ? setTimeout(clearSession, expiry.getTime() - Date.now())
+        : null;
     },
-    [logout],
+    [clearSession],
   );
 
   const refreshSession = useCallback(async () => {
@@ -92,9 +106,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       applyToken(await apiRefresh());
     } catch {
-      logout();
+      clearSession();
     }
-  }, [applyToken, logout]);
+  }, [applyToken, clearSession]);
 
   const login = useCallback(
     async (rawUsername: string, rawPassword: string, remember = false) => {
